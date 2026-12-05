@@ -23,7 +23,6 @@ namespace CurrencyConverter.ViewModels
                 {
                     _selectedDate = value;
                     OnPropertyChanged();
-                    // При изменении даты загружаем новые курсы
                     _ = LoadCurrencyRatesAsync();
                 }
             }
