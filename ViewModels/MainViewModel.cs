@@ -11,6 +11,8 @@ namespace CurrencyConverter.ViewModels
     {
         private readonly CurrencyService _currencyService;
         private CurrencyData? _currentRates;
+        private bool _isUpdatingFromAmount = false;
+        private bool _isUpdatingToAmount = false;
 
         // Выбранная дата для курсов
         private DateTime _selectedDate = DateTime.Today;
@@ -23,44 +25,82 @@ namespace CurrencyConverter.ViewModels
                 {
                     _selectedDate = value;
                     OnPropertyChanged();
-                    _ = LoadCurrencyRatesAsync();
+                    _ = LoadCurrencyRatesAsync(); // При изменении даты загружаем новые курсы
                 }
             }
         }
 
-        // Сумма для конвертации
-        private decimal _amount = 100;
-        public decimal Amount
+        private decimal _fromAmount = 100;
+        public decimal FromAmount
         {
-            get => _amount;
+            get => _fromAmount;
             set
             {
-                if (_amount != value)
+                if (_fromAmount != value)
                 {
-                    _amount = value;
+                    _fromAmount = value;
                     OnPropertyChanged();
-                    // Пересчитываем результат
-                    ConvertCurrency();
+
+                    if (!_isUpdatingFromAmount && !_isUpdatingToAmount)
+                    {
+                        ConvertFromAmount_To_ToAmount();
+                    }
                 }
             }
         }
 
-        // Результат конвертации
-        private decimal _convertedAmount;
-        public decimal ConvertedAmount
+        private decimal _toAmount;
+
+        public decimal ToAmount
         {
-            get => _convertedAmount;
+            get => _toAmount;
             set
             {
-                if (_convertedAmount != value)
+                if (_toAmount != value)
                 {
-                    _convertedAmount = value;
+                    _toAmount = value;
                     OnPropertyChanged();
+
+                    if (!_isUpdatingFromAmount && !_isUpdatingToAmount)
+                    {
+                        ConvertToAmount_To_FromAmount();
+                    }
                 }
             }
         }
+        //// Сумма в исходной валюте
+        //private decimal _fromAmount = 100;
+        //public decimal FromAmount
+        //{
+        //    get => _fromAmount;
+        //    set
+        //    {
+        //        if (_fromAmount != value && !_isUpdatingFromAmount)
+        //        {
+        //            _fromAmount = value;
+        //            OnPropertyChanged();
+        //            ConvertFromAmount_To_ToAmount();
+        //        }
+        //    }
+        //}
 
-        // Подсказка о дате (если курс найден не на ту дату)
+        //// Сумма в целевой валюте
+        //private decimal _toAmount;
+        //public decimal ToAmount
+        //{
+        //    get => _toAmount;
+        //    set
+        //    {
+        //        if (_toAmount != value && !_isUpdatingToAmount)
+        //        {
+        //            _toAmount = value;
+        //            OnPropertyChanged();
+        //            ConvertToAmount_To_FromAmount();
+        //        }
+        //    }
+        //}
+
+        // Подсказка о дате
         private string _dateHint = string.Empty;
         public string DateHint
         {
@@ -90,7 +130,7 @@ namespace CurrencyConverter.ViewModels
             }
         }
 
-        // Коллекция всех валют (для выпадающих списков)
+        // Коллекция всех валют
         public ObservableCollection<CurrencyItem> Currencies { get; } = new();
 
         // Выбранная исходная валюта
@@ -104,9 +144,7 @@ namespace CurrencyConverter.ViewModels
                 {
                     _selectedFromCurrency = value;
                     OnPropertyChanged();
-                    // Пересчитываем результат
-                    ConvertCurrency();
-                    // Сохраняем выбор
+                    ConvertFromAmount_To_ToAmount();
                     SaveSettings();
                 }
             }
@@ -123,15 +161,13 @@ namespace CurrencyConverter.ViewModels
                 {
                     _selectedToCurrency = value;
                     OnPropertyChanged();
-                    // Пересчитываем результат
-                    ConvertCurrency();
-                    // Сохраняем выбор
+                    ConvertFromAmount_To_ToAmount();
                     SaveSettings();
                 }
             }
         }
 
-        // Команды для кнопок
+        // Команды
         public ICommand SwapCurrenciesCommand { get; }
 
         public MainViewModel()
@@ -143,7 +179,7 @@ namespace CurrencyConverter.ViewModels
 
         private async Task InitializeAsync()
         {
-            // Сначала добавляем российский рубль
+            // Добавляем российский рубль
             var rub = new CurrencyItem
             {
                 CharCode = "RUB",
@@ -153,19 +189,14 @@ namespace CurrencyConverter.ViewModels
                 Previous = 1
             };
 
-            // Проверяем, есть ли уже рубль в коллекции
             if (!Currencies.Any(c => c.CharCode == "RUB"))
             {
                 Currencies.Add(rub);
             }
 
-            // Загружаем сохранённые настройки
             await LoadSettings();
-
-            // Загружаем актуальные курсы
             await LoadCurrencyRatesAsync();
 
-            // Если валюты не выбраны, устанавливаем по умолчанию
             SelectedFromCurrency ??= Currencies.FirstOrDefault(c => c.CharCode == "RUB");
             SelectedToCurrency ??= Currencies.FirstOrDefault(c => c.CharCode == "USD");
         }
@@ -179,28 +210,19 @@ namespace CurrencyConverter.ViewModels
 
             try
             {
-                // Получаем курсы через сервис
-                var result = await _currencyService.GetRatesAsync(SelectedDate);
+                var result = await _currencyService.GetRatesAsync(SelectedDate); // получаем курсы через сервис
                 _currentRates = result.response;
 
                 if (_currentRates is not null)
                 {
-                    // Проверяем, совпадает ли фактическая дата с запрошенной
                     if (result.actualDate.Date != SelectedDate.Date)
                     {
                         DateHint = $"Курсы на {SelectedDate:dd.MM.yyyy} не найдены. " +
                                   $"Показаны курсы на {result.actualDate:dd.MM.yyyy}";
-                        // Обновляем дату на фактическую
-                        //SelectedDate = result.actualDate;
                     }
 
-                    // Обновляем коллекцию валют
                     await UpdateCurrencies(_currentRates.Valute.Values);
-
-                    // Пересчитываем конвертацию
-                    ConvertCurrency();
-
-                    // Сохраняем настройки
+                    ConvertFromAmount_To_ToAmount();
                     SaveSettings();
                 }
                 else
@@ -223,14 +245,11 @@ namespace CurrencyConverter.ViewModels
         {
             await MainThread.InvokeOnMainThreadAsync(() =>
             {
-                // Сохраняем выбранные коды валют
                 var selectedFromCode = SelectedFromCurrency?.CharCode;
                 var selectedToCode = SelectedToCurrency?.CharCode;
 
-                // Очищаем коллекцию
                 Currencies.Clear();
 
-                // Сначала добавляем RUB
                 Currencies.Add(new CurrencyItem
                 {
                     CharCode = "RUB",
@@ -240,13 +259,11 @@ namespace CurrencyConverter.ViewModels
                     Previous = 1
                 });
 
-                // Затем остальные валюты
-                foreach (var CurrencyItem in newCurrencies.OrderBy(c => c.CharCode))
+                foreach (var currencyItem in newCurrencies.OrderBy(c => c.CharCode))
                 {
-                    Currencies.Add(CurrencyItem);
+                    Currencies.Add(currencyItem);
                 }
 
-                // Восстанавливаем выбранные валюты
                 if (!string.IsNullOrEmpty(selectedFromCode))
                 {
                     SelectedFromCurrency = Currencies.FirstOrDefault(c => c.CharCode == selectedFromCode);
@@ -257,32 +274,127 @@ namespace CurrencyConverter.ViewModels
                     SelectedToCurrency = Currencies.FirstOrDefault(c => c.CharCode == selectedToCode);
                 }
 
-                // Если не удалось восстановить, устанавливаем значения по умолчанию
                 SelectedFromCurrency ??= Currencies.FirstOrDefault(c => c.CharCode == "RUB");
                 SelectedToCurrency ??= Currencies.FirstOrDefault(c => c.CharCode == "USD");
             });
         }
 
-        private void ConvertCurrency()
+        private void ConvertFromAmount_To_ToAmount()
         {
-            if (SelectedFromCurrency is null || SelectedToCurrency is null || Amount <= 0)
+            if (_isUpdatingFromAmount || _isUpdatingToAmount)
+                return;
+
+            if (SelectedFromCurrency == null ||
+                SelectedToCurrency == null ||
+                SelectedToCurrency.RatePerOne == 0)
             {
-                ConvertedAmount = 0;
                 return;
             }
 
-            var amountInRubles = Amount * SelectedFromCurrency.RatePerOne; // стоимость в рублях
-            ConvertedAmount = amountInRubles / SelectedToCurrency.RatePerOne; // стоимость в целевой валюте
+            _isUpdatingToAmount = true;
+
+            try
+            {
+                decimal amountInRubles =
+                    FromAmount * SelectedFromCurrency.RatePerOne;
+
+                decimal converted =
+                    amountInRubles / SelectedToCurrency.RatePerOne;
+
+                ToAmount = Math.Round(converted, 4);
+            }
+            finally
+            {
+                _isUpdatingToAmount = false;
+            }
         }
 
-        // смена валют местами
+        private void ConvertToAmount_To_FromAmount()
+        {
+            if (_isUpdatingFromAmount || _isUpdatingToAmount)
+                return;
+
+            if (SelectedFromCurrency == null ||
+                SelectedToCurrency == null ||
+                SelectedFromCurrency.RatePerOne == 0)
+            {
+                return;
+            }
+
+            _isUpdatingFromAmount = true;
+
+            try
+            {
+                decimal amountInRubles =
+                    ToAmount * SelectedToCurrency.RatePerOne;
+
+                decimal converted =
+                    amountInRubles / SelectedFromCurrency.RatePerOne;
+
+                FromAmount = Math.Round(converted, 4);
+            }
+            finally
+            {
+                _isUpdatingFromAmount = false;
+            }
+        }
+        //Конвертация из исходной валюты в целевую
+        //private void ConvertFromAmount_To_ToAmount()
+        //{
+        //    if (_isUpdatingToAmount) return;
+
+        //    if (SelectedFromCurrency is null || SelectedToCurrency is null || FromAmount <= 0)
+        //    {
+        //        _isUpdatingToAmount = true;
+        //        ToAmount = 0;
+        //        _isUpdatingToAmount = false;
+        //        return;
+        //    }
+
+        //    var amountInRubles = FromAmount * SelectedFromCurrency.RatePerOne;
+        //    var converted = amountInRubles / SelectedToCurrency.RatePerOne;
+
+        //    _isUpdatingToAmount = true;
+        //    ToAmount = Math.Round(converted, 4);
+        //    _isUpdatingToAmount = false;
+        //}
+
+        //Конвертация из целевой валюты в исходную
+        //private void ConvertToAmount_To_FromAmount()
+        //{
+        //    if (_isUpdatingFromAmount) return;
+
+        //    if (SelectedFromCurrency is null || SelectedToCurrency is null || ToAmount <= 0)
+        //    {
+        //        _isUpdatingFromAmount = true;
+        //        FromAmount = 0;
+        //        _isUpdatingFromAmount = false;
+        //        return;
+        //    }
+
+        //    Конвертируем из целевой в рубли, затем в исходную
+        //   var amountInRubles = ToAmount * SelectedToCurrency.RatePerOne;
+        //    var converted = amountInRubles / SelectedFromCurrency.RatePerOne;
+
+        //    _isUpdatingFromAmount = true;
+        //    FromAmount = Math.Round(converted, 4);
+        //    _isUpdatingFromAmount = false;
+        //}
+
+        // Смена валют местами с обменом значений
         private void SwapCurrencies()
         {
             if (SelectedFromCurrency is not null && SelectedToCurrency is not null)
             {
-                var temp = SelectedFromCurrency;
+                // Меняем валюты местами
+                var tempCurrency = SelectedFromCurrency;
                 SelectedFromCurrency = SelectedToCurrency;
-                SelectedToCurrency = temp;
+                SelectedToCurrency = tempCurrency;
+
+                // Меняем значения местами
+                var tempAmount = FromAmount;
+                FromAmount = ToAmount;
+                ToAmount = tempAmount;
             }
         }
 
@@ -291,7 +403,7 @@ namespace CurrencyConverter.ViewModels
             try
             {
                 Preferences.Set("SelectedDate", SelectedDate.ToString("yyyy-MM-dd"));
-                Preferences.Set("Amount", Amount.ToString());
+                Preferences.Set("FromAmount", FromAmount.ToString());
                 Preferences.Set("FromCurrency", SelectedFromCurrency?.CharCode ?? "RUB");
                 Preferences.Set("ToCurrency", SelectedToCurrency?.CharCode ?? "USD");
             }
@@ -304,18 +416,16 @@ namespace CurrencyConverter.ViewModels
             {
                 await Task.Run(() =>
                 {
-                    // Загружаем дату
                     var dateStr = Preferences.Get("SelectedDate", string.Empty);
                     if (!string.IsNullOrEmpty(dateStr) && DateTime.TryParse(dateStr, out var savedDate))
                     {
                         SelectedDate = savedDate;
                     }
 
-                    // Загружаем сумму
-                    var amountStr = Preferences.Get("Amount", "100");
+                    var amountStr = Preferences.Get("FromAmount", "100");
                     if (decimal.TryParse(amountStr, out var savedAmount))
                     {
-                        Amount = savedAmount;
+                        FromAmount = savedAmount;
                     }
                 });
             }

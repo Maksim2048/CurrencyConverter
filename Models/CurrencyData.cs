@@ -16,7 +16,6 @@ namespace CurrencyConverter.Models
         [JsonPropertyName("Timestamp")]
         public DateTime Timestamp { get; set; }
 
-        
         [JsonPropertyName("Valute")]
         public Dictionary<string, CurrencyItem> Valute { get; set; } = new();
     }
